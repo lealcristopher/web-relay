@@ -71,28 +71,30 @@ async def persist_to_loki(instruction, target_response, latency):
         "streams": [
             {
                 "stream": {
-                    "job": "web-relay-diagnostics",
-                    "node": os.getenv("NODE_NAME", "unnamed"),
+                    "job": "web-relay-audit",
+                    "node": os.getenv("NODE_NAME", "default"),
                     "method": instruction.method,
-                    "status": str(target_response["status_code"])
+                    "status": str(target_response["status_code"]),
+                    "target_host": instruction.url.split('/')[2] if "://" in instruction.url else "unknown"
                 },
                 "values": [
                     [
                         str(time.time_ns()), 
                         json.dumps({
-                            "url": instruction.url,
+                            "url_base": instruction.url.split('?')[0], # URL limpa
+                            "params": instruction.params,              # <--- PARAMS ESTRUTURADOS
                             "req_headers": instruction.headers,
                             "req_body": instruction.body,
                             "res_headers": target_response["headers"],
                             "res_body": target_response["body"],
-                            "latency_ms": latency
+                            "latency_ms": round(latency, 2)            # Latência arredondada
                         })
                     ]
                 ]
             }
         ]
     }
-
+    
     async with httpx.AsyncClient() as client:
         await client.post(loki_url, json=payload, auth=(loki_user, loki_token))
         
@@ -101,40 +103,6 @@ async def persist_to_loki(instruction, target_response, latency):
 async def health():
     return {"status": "ready", "node": os.getenv("NODE_NAME", "unnamed-node")}
 
-
-async def persist_to_loki(instruction, target_response, latency):
-    loki_url = os.getenv("LOKI_URL") 
-    loki_user = os.getenv("LOKI_USER")
-    loki_token = os.getenv("LOKI_TOKEN")
-
-    payload = {
-        "streams": [
-            {
-                "stream": {
-                    "job": "web-relay-diagnostics",
-                    "node": os.getenv("NODE_NAME", "unnamed"),
-                    "method": instruction.method,
-                    "status": str(target_response["status_code"])
-                },
-                "values": [
-                    [
-                        str(time.time_ns()), 
-                        json.dumps({
-                            "url": instruction.url,
-                            "req_headers": instruction.headers,
-                            "req_body": instruction.body,
-                            "res_headers": target_response["headers"],
-                            "res_body": target_response["body"],
-                            "latency_ms": latency
-                        })
-                    ]
-                ]
-            }
-        ]
-    }
-
-    async with httpx.AsyncClient() as client:
-        await client.post(loki_url, json=payload, auth=(loki_user, loki_token))
 
 
 if __name__ == "__main__":

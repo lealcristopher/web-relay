@@ -17,8 +17,8 @@ $body = @{
         "X-Research" = "security-audit"
     }
 	params  = @{
-        "id"    = "1' OR 1=1"
-        "debug" = "true"
+        "id"    = "1"
+        "name" = "teste"
     }
     body    = $jsonInterno
 } | ConvertTo-Json
