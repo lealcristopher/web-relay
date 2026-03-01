@@ -16,15 +16,17 @@ class RelayInstruction(BaseModel):
     params: Optional[Dict[str, str]] = None 
     body: Optional[str] = None
     timeout: Optional[float] = 30.0
+    # Adicionados apenas os IDs solicitados
+    session_id: str
+    req_id: str
 
 
 @app.post("/relay")
 async def execute_relay(instruction: RelayInstruction, background_tasks: BackgroundTasks):
-    start_time = time.perf_counter() # Inicia o cronômetro
+    start_time = time.perf_counter() 
     
     async with httpx.AsyncClient(follow_redirects=True) as client:
         try:
-            # 1. Faz a requisição ao alvo
             resp = await client.request(
                 method=instruction.method,
                 url=instruction.url,
@@ -34,7 +36,7 @@ async def execute_relay(instruction: RelayInstruction, background_tasks: Backgro
                 timeout=instruction.timeout
             )
             
-            latency = (time.perf_counter() - start_time) * 1000 # Latência em ms
+            latency = (time.perf_counter() - start_time) * 1000 
             
             target_response = {
                 "status_code": resp.status_code,
@@ -42,8 +44,6 @@ async def execute_relay(instruction: RelayInstruction, background_tasks: Backgro
                 "body": resp.text
             }
 
-            # 2. AGENDA a persistência no Grafana Loki em background
-            # Isso dispara o envio sem travar o 'return' abaixo
             background_tasks.add_task(
                 persist_to_loki, 
                 instruction, 
@@ -51,7 +51,6 @@ async def execute_relay(instruction: RelayInstruction, background_tasks: Backgro
                 latency
             )
             
-            # 3. Responde para o seu PowerShell na hora
             return {
                 "node_info": {"name": os.getenv("NODE_NAME", "unnamed")},
                 "target_response": target_response,
@@ -59,7 +58,6 @@ async def execute_relay(instruction: RelayInstruction, background_tasks: Backgro
             }
 
         except Exception as e:
-            # Mesmo em erro, você pode querer logar a falha no Loki
             return {"error": str(e)}
         
 async def persist_to_loki(instruction, target_response, latency):
@@ -75,19 +73,24 @@ async def persist_to_loki(instruction, target_response, latency):
                     "node": os.getenv("NODE_NAME", "default"),
                     "method": instruction.method,
                     "status": str(target_response["status_code"]),
-                    "target_host": instruction.url.split('/')[2] if "://" in instruction.url else "unknown"
+                    "target_host": instruction.url.split('/')[2] if "://" in instruction.url else "unknown",
+                    # Passando os IDs para os labels do Loki
+                    "session_id": instruction.session_id,
+                    "req_id": instruction.req_id
                 },
                 "values": [
                     [
                         str(time.time_ns()), 
                         json.dumps({
-                            "url_base": instruction.url.split('?')[0], # URL limpa
-                            "params": instruction.params,              # <--- PARAMS ESTRUTURADOS
+                            "session_id": instruction.session_id, # Também no corpo do JSON
+                            "req_id": instruction.req_id,
+                            "url_base": instruction.url.split('?')[0],
+                            "params": instruction.params,
                             "req_headers": instruction.headers,
                             "req_body": instruction.body,
                             "res_headers": target_response["headers"],
                             "res_body": target_response["body"],
-                            "latency_ms": round(latency, 2)            # Latência arredondada
+                            "latency_ms": round(latency, 2)
                         })
                     ]
                 ]
@@ -102,8 +105,6 @@ async def persist_to_loki(instruction, target_response, latency):
 @app.get("/health")
 async def health():
     return {"status": "ready", "node": os.getenv("NODE_NAME", "unnamed-node")}
-
-
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
