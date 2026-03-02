@@ -72,9 +72,8 @@ async def persist_to_loki(instruction, target_response, latency):
                     "job": "web-relay-audit",
                     "node": os.getenv("NODE_NAME", "default"),
                     "method": instruction.method,
-                    "status": str(target_response["status_code"]),
+                    "status": str(target_response["status_code"]), # Já está aqui como LABEL
                     "target_host": instruction.url.split('/')[2] if "://" in instruction.url else "unknown",
-                    # Passando os IDs para os labels do Loki
                     "session_id": instruction.session_id,
                     "req_id": instruction.req_id
                 },
@@ -82,8 +81,9 @@ async def persist_to_loki(instruction, target_response, latency):
                     [
                         str(time.time_ns()), 
                         json.dumps({
-                            "session_id": instruction.session_id, # Também no corpo do JSON
+                            "session_id": instruction.session_id,
                             "req_id": instruction.req_id,
+                            "status_code": target_response["status_code"], # ADICIONADO AQUI
                             "url_base": instruction.url.split('?')[0],
                             "params": instruction.params,
                             "req_headers": instruction.headers,
@@ -99,8 +99,7 @@ async def persist_to_loki(instruction, target_response, latency):
     }
     
     async with httpx.AsyncClient() as client:
-        await client.post(loki_url, json=payload, auth=(loki_user, loki_token))
-        
+        await client.post(loki_url, json=payload, auth=(loki_user, loki_token))        
 
 @app.get("/health")
 async def health():
